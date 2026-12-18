@@ -4,6 +4,7 @@ import { Toolbar } from './components/Canvas/Toolbar.tsx'
 import { FreshDialog } from './components/Layout/FreshDialog.tsx'
 import { SessionHeader } from './components/Layout/SessionHeader.tsx'
 import { useYjsSession } from './hooks/useYjsSession.ts'
+import { httpOrigin } from './lib/assets.ts'
 import { downloadPdf, exportFileName, exportSessionPdf } from './lib/exportPdf.ts'
 import { defaultServerUrl, parseSessionSearch } from './lib/sessionParams.ts'
 import { sanitizeId } from './lib/room.ts'
@@ -94,7 +95,7 @@ function App() {
           setFileMessage(rejection)
           return
         }
-        importWorksheet(name, bytes, 'ifEmpty')
+        void importWorksheet(name, bytes, 'ifEmpty')
       } catch {
         if (!cancelled) setFileMessage('Could not fetch the PDF from the link.')
       }
@@ -104,10 +105,10 @@ function App() {
     }
   }, [config.pdfUrl, worksheetBytes, importWorksheet])
 
-  function commitImport(name: string, bytes: Uint8Array) {
+  async function commitImport(name: string, bytes: Uint8Array) {
     setPendingImport(null)
     setImporting(true)
-    const ok = importWorksheet(name, bytes)
+    const ok = await importWorksheet(name, bytes)
     setImporting(false)
     setFileMessage(ok ? null : 'Could not import that PDF.')
   }
@@ -126,7 +127,7 @@ function App() {
         setPendingImport({ name: file.name, bytes })
         return
       }
-      const ok = importWorksheet(file.name, bytes)
+      const ok = await importWorksheet(file.name, bytes)
       setFileMessage(ok ? null : 'Could not import that PDF.')
     } finally {
       setImporting(false)
@@ -139,6 +140,13 @@ function App() {
     try {
       const bytes = await exportSessionPdf({ source: worksheetBytes, strokes: session.strokes })
       downloadPdf(bytes, exportFileName(config.sessionId, config.exerciseId))
+      const exportUrl = new URL(`${httpOrigin(config.serverUrl)}/v1/sessions/${encodeURIComponent(config.sessionId)}/export`)
+      exportUrl.searchParams.set('exercise', config.exerciseId)
+      await fetch(exportUrl, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${session.credential}`, 'content-type': 'application/pdf' },
+        body: bytes.slice().buffer,
+      }).catch(() => undefined)
       return true
     } catch {
       setFileMessage('Could not export the PDF.')
@@ -151,7 +159,7 @@ function App() {
   async function confirmFresh() {
     const saved = await exportCurrent()
     if (!saved) return
-    if (pendingImport) commitImport(pendingImport.name, pendingImport.bytes)
+    if (pendingImport) await commitImport(pendingImport.name, pendingImport.bytes)
     else clearSession()
   }
 
@@ -234,7 +242,7 @@ function App() {
           busy={exporting}
           onConfirm={() => void confirmFresh()}
           onClear={() => {
-            if (pendingImport) commitImport(pendingImport.name, pendingImport.bytes)
+            if (pendingImport) void commitImport(pendingImport.name, pendingImport.bytes)
             else clearSession()
           }}
           onCancel={() => {

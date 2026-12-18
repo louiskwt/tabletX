@@ -9,6 +9,7 @@ import { worldSizeForPage, type PageBox } from '../lib/pdfCoordinates.ts'
 import { canChangePage, canEraseStroke } from '../lib/permissions.ts'
 import { roomName } from '../lib/room.ts'
 import { hasVisibleInk } from '../lib/sessionWork.ts'
+import { downloadWorksheetAsset, mintRoomToken, uploadWorksheetAsset } from '../lib/assets.ts'
 import { pdfRejection } from '../lib/worksheetFile.ts'
 import {
   clearSessionWork,
@@ -20,13 +21,16 @@ import {
   readEpoch,
   readMeta,
   readStrokes,
+  readWorksheetAsset,
   readWorksheetBytes,
   readWorksheetName,
   replaceWorksheet,
+  replaceWorksheetAsset,
   setStrokeDeleted,
   writeMeta,
   writePageLayout,
   writeWorksheet,
+  writeWorksheetAsset,
 } from '../lib/yjsSchema.ts'
 
 export interface SessionUser {
@@ -57,7 +61,7 @@ export interface YjsSession {
   redo: () => void
   setPage: (page: number) => void
   setPageLayout: (boxes: PageBox[]) => void
-  importWorksheet: (name: string, bytes: Uint8Array, mode?: 'replace' | 'ifEmpty') => boolean
+  importWorksheet: (name: string, bytes: Uint8Array, mode?: 'replace' | 'ifEmpty') => Promise<boolean>
   staleSession: boolean
   keepSession: () => void
   clearSession: () => void
@@ -172,7 +176,6 @@ export function useYjsSession(options: {
 }): YjsSession {
   const { sessionId, exerciseId, user, serverUrl, token } = options
   const room = roomName(sessionId, exerciseId)
-  const key = sessionKey(room, user, serverUrl, token)
   const userRef = useRef(user)
   const sharedRef = useRef<SharedSession | null>(null)
   const awarenessRef = useRef<WebsocketProvider['awareness'] | null>(null)
@@ -192,6 +195,8 @@ export function useYjsSession(options: {
   const [worksheetBytes, setWorksheetBytes] = useState<Uint8Array | null>(null)
   const [staleSession, setStaleSession] = useState(false)
   const openKey = `tabletx-open:${room}`
+  const credentialRef = useRef(token)
+  const [credential, setCredential] = useState(token)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
 
@@ -221,9 +226,15 @@ export function useYjsSession(options: {
 
   useEffect(() => {
     let cancelled = false
+    let teardown: (() => void) | null = null
     const actor = userRef.current
-    const shared = acquire(room, actor, serverUrl, token)
-    sharedRef.current = shared
+    credentialRef.current = token
+    void mintRoomToken(serverUrl, token, sessionId, exerciseId, actor).then((roomToken) => {
+      if (cancelled) return
+      credentialRef.current = roomToken
+      setCredential(roomToken)
+      const shared = acquire(room, actor, serverUrl, roomToken)
+      sharedRef.current = shared
     awarenessRef.current = shared.provider.awareness
     const { doc, provider, undoManager, persistence } = shared
     let trackedEpoch = readEpoch(doc)
@@ -246,8 +257,23 @@ export function useYjsSession(options: {
     }
     const publishWorksheet = () => {
       if (cancelled) return
-      setWorksheetName(readWorksheetName(doc))
-      setWorksheetBytes(readWorksheetBytes(doc))
+      const asset = readWorksheetAsset(doc)
+      const legacy = readWorksheetBytes(doc)
+      setWorksheetName(asset?.name ?? readWorksheetName(doc))
+      if (legacy) {
+        setWorksheetBytes(legacy)
+        return
+      }
+      if (!asset) {
+        setWorksheetBytes(null)
+        return
+      }
+      const requested = asset
+      void downloadWorksheetAsset(serverUrl, credentialRef.current, sessionId, exerciseId, requested.key).then((bytes) => {
+        if (cancelled || !bytes) return
+        if (readWorksheetAsset(doc)?.hash !== requested.hash) return
+        setWorksheetBytes(bytes)
+      })
     }
     const publishPeers = () => {
       if (cancelled) return
@@ -299,7 +325,9 @@ export function useYjsSession(options: {
         if (cancelled) return
         const alone = provider.awareness.getStates().size <= 1
         const leftover =
-          hasVisibleInk(readStrokes(getStrokes(doc))) || readWorksheetBytes(doc) !== null
+          hasVisibleInk(readStrokes(getStrokes(doc))) ||
+          readWorksheetBytes(doc) !== null ||
+          readWorksheetAsset(doc) !== null
         const continuing = sessionStorage.getItem(openKey) === '1'
         if (!continuing && alone && leftover) {
           setStaleSession(true)
@@ -309,7 +337,7 @@ export function useYjsSession(options: {
       }, 300)
     })
 
-    return () => {
+      teardown = () => {
       cancelled = true
       if (frameRef.current) {
         window.cancelAnimationFrame(frameRef.current)
@@ -326,9 +354,14 @@ export function useYjsSession(options: {
       undoManager.off('stack-cleared', publishStacks)
       sharedRef.current = null
       awarenessRef.current = null
-      release(key)
+      release(sessionKey(room, actor, serverUrl, roomToken))
     }
-  }, [room, serverUrl, token, key, openKey])
+    })
+    return () => {
+      cancelled = true
+      teardown?.()
+    }
+  }, [room, serverUrl, token, openKey, sessionId, exerciseId])
 
   const commitStroke = useCallback((draft: Stroke) => {
     const shared = sharedRef.current
@@ -376,20 +409,27 @@ export function useYjsSession(options: {
     setStaleSession(false)
   }, [openKey])
 
-  const importWorksheet = useCallback((name: string, bytes: Uint8Array, mode: 'replace' | 'ifEmpty' = 'replace') => {
+  const importWorksheet = useCallback(async (name: string, bytes: Uint8Array, mode: 'replace' | 'ifEmpty' = 'replace') => {
     const shared = sharedRef.current
     if (!shared) return false
     if (pdfRejection(name, bytes)) return false
-    if (mode === 'ifEmpty') {
-      if (readWorksheetBytes(shared.doc)) return false
+    const occupied = readWorksheetBytes(shared.doc) !== null || readWorksheetAsset(shared.doc) !== null
+    if (mode === 'ifEmpty' && occupied) return false
+    const uploaded = await uploadWorksheetAsset(serverUrl, credentialRef.current, sessionId, exerciseId, name, bytes)
+    if (uploaded) {
+      if (mode === 'ifEmpty') writeWorksheetAsset(shared.doc, uploaded.name || name, uploaded.key, uploaded.hash)
+      else replaceWorksheetAsset(shared.doc, uploaded.name || name, uploaded.key, uploaded.hash)
+    } else if (mode === 'ifEmpty') {
       writeWorksheet(shared.doc, name, bytes)
-      return true
+    } else {
+      replaceWorksheet(shared.doc, name, bytes)
     }
-    replaceWorksheet(shared.doc, name, bytes)
-    shared.undoManager.clear()
-    markOpen()
+    if (mode !== 'ifEmpty') {
+      shared.undoManager.clear()
+      markOpen()
+    }
     return true
-  }, [markOpen])
+  }, [exerciseId, markOpen, serverUrl, sessionId])
 
   const keepSession = useCallback(() => {
     markOpen()
@@ -439,5 +479,6 @@ export function useYjsSession(options: {
     setLocalAwareness,
     disconnect,
     connect,
+    credential,
   }
 }

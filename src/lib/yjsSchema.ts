@@ -89,6 +89,29 @@ export function readWorksheetBytes(doc: Y.Doc): Uint8Array | null {
   return asBytes(getWorksheet(doc).get('bytes'))
 }
 
+export interface WorksheetAsset {
+  name: string
+  key: string
+  hash: string
+}
+
+export function readWorksheetAsset(doc: Y.Doc): WorksheetAsset | null {
+  const worksheet = getWorksheet(doc)
+  const name = worksheet.get('name')
+  const key = worksheet.get('key')
+  const hash = worksheet.get('hash')
+  if (typeof name !== 'string' || typeof key !== 'string' || typeof hash !== 'string') return null
+  if (!name || !key || !hash) return null
+  return { name, key, hash }
+}
+
+function writeAssetFields(worksheet: Y.Map<unknown>, name: string, key: string, hash: string) {
+  worksheet.set('name', name)
+  worksheet.set('key', key)
+  worksheet.set('hash', hash)
+  worksheet.delete('bytes')
+}
+
 export function readEpoch(doc: Y.Doc): number {
   return asNumber(getMeta(doc).get('epoch'), 0)
 }
@@ -116,6 +139,23 @@ export function clearSessionWork(doc: Y.Doc) {
     const worksheet = getWorksheet(doc)
     worksheet.delete('name')
     worksheet.delete('bytes')
+    worksheet.delete('key')
+    worksheet.delete('hash')
+    resetPage(getMeta(doc))
+  }, META_ORIGIN)
+}
+
+export function writeWorksheetAsset(doc: Y.Doc, name: string, key: string, hash: string) {
+  doc.transact(() => {
+    writeAssetFields(getWorksheet(doc), name, key, hash)
+  }, META_ORIGIN)
+}
+
+export function replaceWorksheetAsset(doc: Y.Doc, name: string, key: string, hash: string) {
+  doc.transact(() => {
+    const strokes = getStrokes(doc)
+    if (strokes.length > 0) strokes.delete(0, strokes.length)
+    writeAssetFields(getWorksheet(doc), name, key, hash)
     resetPage(getMeta(doc))
   }, META_ORIGIN)
 }

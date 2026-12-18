@@ -9,6 +9,10 @@ lerna-debug.log*
 
 node_modules
 dist
+data
+.dev.vars
+.deploy.env
+.cloudflare
 dist-ssr
 dev-dist
 *.local

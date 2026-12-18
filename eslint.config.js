@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'dev-dist', 'coverage', 'test-results', 'playwright-report']),
+  globalIgnores(['dist', 'dev-dist', 'coverage', 'test-results', 'playwright-report', '**/.cloudflare/**']),
   {
     files: ['src/**/*.{ts,tsx}'],
     extends: [
@@ -20,7 +20,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['server/**/*.ts', 'playwright.config.ts', 'vitest.config.ts', 'e2e/**/*.ts'],
+    files: ['server/**/*.ts', 'shared/**/*.ts', 'workers/**/*.ts', 'playwright.config.ts', 'vitest.config.ts', 'e2e/**/*.ts'],
     extends: [js.configs.recommended, tseslint.configs.recommended],
     languageOptions: {
       globals: globals.node,

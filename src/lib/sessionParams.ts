@@ -15,6 +15,8 @@ export interface SessionConfig {
 }
 
 export function defaultServerUrl(protocol: string, hostname: string): string {
+  const configured = import.meta.env.VITE_SYNC_URL
+  if (typeof configured === 'string' && configured.length > 0) return configured
   const wsProtocol = protocol === 'https:' ? 'wss:' : 'ws:'
   return `${wsProtocol}//${hostname}:1234`
 }
