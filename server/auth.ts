@@ -1,9 +1,15 @@
 import type { RoomClaims } from './jwt.ts'
 import { verifyRoomToken } from './jwt.ts'
 
+const DEV_JWT_SECRET = 'tabletx-dev-jwt'
+const DEV_BOOTSTRAP = 'dev'
+
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
 export interface AuthConfig {
   jwtSecret: string
   devToken: string | null
+  bootstrap: string | null
 }
 
 export function authConfigFromEnv(env: {
@@ -13,10 +19,22 @@ export function authConfigFromEnv(env: {
   TABLETX_ALLOW_DEV_TOKEN?: string
 }): AuthConfig {
   const allowDev = env.TABLETX_ALLOW_DEV_TOKEN !== '0'
+  const explicitSecret = env.JWT_SECRET || env.TABLETX_JWT_SECRET || ''
+  const configured = env.TABLETX_TOKEN?.trim() ?? ''
+  const bootstrap = allowDev
+    ? configured || DEV_BOOTSTRAP
+    : configured && configured !== DEV_BOOTSTRAP
+      ? configured
+      : null
   return {
-    jwtSecret: env.JWT_SECRET || env.TABLETX_JWT_SECRET || 'tabletx-dev-jwt',
-    devToken: allowDev ? (env.TABLETX_TOKEN ?? 'dev') : null,
+    jwtSecret: explicitSecret || (allowDev ? DEV_JWT_SECRET : ''),
+    devToken: allowDev ? bootstrap : null,
+    bootstrap,
   }
+}
+
+export function mintAllowed(config: AuthConfig, presented: string): boolean {
+  return Boolean(config.jwtSecret && config.bootstrap && presented === config.bootstrap)
 }
 
 export async function resolveClaims(
@@ -25,6 +43,7 @@ export async function resolveClaims(
   roomId: string,
   query: { userId?: string | null; role?: string | null; name?: string | null },
 ): Promise<RoomClaims | null> {
+  if (!config.jwtSecret) return null
   const verified = await verifyRoomToken(config.jwtSecret, token, roomId)
   if (verified) return verified
   if (!config.devToken || token !== config.devToken) return null

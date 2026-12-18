@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import * as Y from 'yjs'
-import { authConfigFromEnv, originAllowed, resolveClaims } from '../../server/auth.ts'
+import { authConfigFromEnv, MAX_UPLOAD_BYTES, mintAllowed, originAllowed, resolveClaims } from '../../server/auth.ts'
 import type { Checkpoint } from '../../server/checkpoint.ts'
 import { RoomEngine } from '../../server/engine.ts'
 import { grantMatches, signGrant, signRoomToken } from '../../server/jwt.ts'
@@ -250,8 +250,9 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   if (!roomId) return json(request, env, { error: 'Invalid session' }, 400)
   const config = authConfigFromEnv(env)
   if (request.method === 'POST' && url.pathname.endsWith('/token')) {
-    const bootstrap = env.TABLETX_TOKEN ?? 'dev'
-    if (bearer(request.headers.get('authorization')) !== bootstrap) return json(request, env, { error: 'Unauthorized' }, 401)
+    if (!mintAllowed(config, bearer(request.headers.get('authorization')))) {
+      return json(request, env, { error: 'Unauthorized' }, 401)
+    }
     const body = (await request.json().catch(() => ({}))) as { role?: string; userId?: string; name?: string }
     const role = body.role === 'tutor' ? 'tutor' : 'student'
     const token = await signRoomToken(config.jwtSecret, {
@@ -296,10 +297,11 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   if (request.method === 'POST' && (url.pathname.endsWith('/assets') || url.pathname.endsWith('/export'))) {
     const bytes = new Uint8Array(await request.arrayBuffer())
     const exporting = url.pathname.endsWith('/export')
+    if (bytes.byteLength > MAX_UPLOAD_BYTES) {
+      return json(request, env, { error: 'PDF must be 20MB or smaller.' }, 400)
+    }
     if (!exporting) {
-      if (bytes.byteLength === 0 || bytes.byteLength > 20 * 1024 * 1024) {
-        return json(request, env, { error: 'PDF must be 20MB or smaller.' }, 400)
-      }
+      if (bytes.byteLength === 0) return json(request, env, { error: 'PDF must be 20MB or smaller.' }, 400)
       if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') {
         return json(request, env, { error: 'That file is not a PDF.' }, 400)
       }

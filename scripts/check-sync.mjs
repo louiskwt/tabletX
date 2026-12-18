@@ -5,6 +5,7 @@ import * as syncProtocol from 'y-protocols/sync'
 import * as Y from 'yjs'
 
 const base = process.argv[2] ?? 'ws://127.0.0.1:8787'
+const bootstrap = process.env.TABLETX_TOKEN || 'dev'
 const room = `session:pilot${Date.now().toString(36)}:exercise:1`
 
 function sendStep1(socket, doc) {
@@ -19,7 +20,7 @@ async function roomToken(role, userId) {
   const sessionId = room.split(':')[1]
   const response = await fetch(`${httpBase}/v1/sessions/${sessionId}/token?exercise=1`, {
     method: 'POST',
-    headers: { authorization: 'Bearer dev', 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${bootstrap}`, 'content-type': 'application/json' },
     body: JSON.stringify({ role, userId, name: userId }),
   })
   if (!response.ok) return 'dev'

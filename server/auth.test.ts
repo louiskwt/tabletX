@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { originAllowed } from './auth.ts'
+import { authConfigFromEnv, mintAllowed, originAllowed } from './auth.ts'
 
 describe('origin allowlist', () => {
   it('allows every origin until an allowlist is configured', () => {
@@ -12,5 +12,42 @@ describe('origin allowlist', () => {
     expect(originAllowed('https://evil.example', 'https://lesson.example, http://localhost:5173')).toBe(false)
     expect(originAllowed('http://localhost:5173', 'https://lesson.example, http://localhost:5173')).toBe(true)
     expect(originAllowed(null, 'https://lesson.example')).toBe(true)
+  })
+})
+
+describe('room mint', () => {
+  it('accepts the dev bootstrap while dev tokens are allowed', () => {
+    const config = authConfigFromEnv({})
+    expect(mintAllowed(config, 'dev')).toBe(true)
+    expect(config.jwtSecret).toBe('tabletx-dev-jwt')
+  })
+
+  it('refuses the public dev bootstrap once dev tokens are disabled', () => {
+    const config = authConfigFromEnv({
+      TABLETX_ALLOW_DEV_TOKEN: '0',
+      TABLETX_TOKEN: 'dev',
+      JWT_SECRET: 'production-secret',
+    })
+    expect(mintAllowed(config, 'dev')).toBe(false)
+    expect(config.devToken).toBeNull()
+  })
+
+  it('requires an explicit signing secret when dev tokens are disabled', () => {
+    const config = authConfigFromEnv({
+      TABLETX_ALLOW_DEV_TOKEN: '0',
+      TABLETX_TOKEN: 'room-bootstrap-secret',
+    })
+    expect(config.jwtSecret).toBe('')
+    expect(mintAllowed(config, 'room-bootstrap-secret')).toBe(false)
+  })
+
+  it('mints only for the configured bootstrap when dev tokens are disabled', () => {
+    const config = authConfigFromEnv({
+      TABLETX_ALLOW_DEV_TOKEN: '0',
+      TABLETX_TOKEN: 'room-bootstrap-secret',
+      JWT_SECRET: 'production-secret',
+    })
+    expect(mintAllowed(config, 'room-bootstrap-secret')).toBe(true)
+    expect(mintAllowed(config, 'dev')).toBe(false)
   })
 })

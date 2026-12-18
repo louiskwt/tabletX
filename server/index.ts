@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import * as Y from 'yjs'
-import { authConfigFromEnv, bearer, originAllowed, resolveClaims, type AuthConfig } from './auth.ts'
+import { authConfigFromEnv, bearer, MAX_UPLOAD_BYTES, mintAllowed, originAllowed, resolveClaims } from './auth.ts'
 import { createSnapshotScheduler, MAX_FRAME_BYTES, RoomEngine } from './engine.ts'
 import { grantMatches, signGrant, signRoomToken, type RoomClaims } from './jwt.ts'
 import { isRoomName, roomName, sessionIds } from './room.ts'
@@ -137,9 +137,8 @@ async function authorizeRequest(request: IncomingMessage, roomId: string): Promi
   })
 }
 
-function canMint(request: IncomingMessage, config: AuthConfig): boolean {
-  const token = bearer(request.headers.authorization ?? null)
-  return Boolean(config.devToken && token === config.devToken) || token === (process.env.TABLETX_TOKEN ?? 'dev')
+function canMint(request: IncomingMessage): boolean {
+  return mintAllowed(authConfig, bearer(request.headers.authorization ?? null))
 }
 
 function requestOrigin(request: IncomingMessage): string | null {
@@ -187,7 +186,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse) {
   }
 
   if (request.method === 'POST' && url.pathname.endsWith('/token')) {
-    if (!canMint(request, authConfig)) {
+    if (!canMint(request)) {
       sendJson(response, 401, { error: 'Unauthorized' })
       return
     }
@@ -260,7 +259,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse) {
 
   if (request.method === 'POST' && url.pathname.endsWith('/assets')) {
     const bytes = await readBody(request)
-    if (bytes.byteLength === 0 || bytes.byteLength > 20 * 1024 * 1024) {
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_UPLOAD_BYTES) {
       sendJson(response, 400, { error: 'PDF must be 20MB or smaller.' })
       return
     }
@@ -296,6 +295,10 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse) {
 
   if (request.method === 'POST' && url.pathname.endsWith('/export')) {
     const bytes = await readBody(request)
+    if (bytes.byteLength > MAX_UPLOAD_BYTES) {
+      sendJson(response, 400, { error: 'PDF must be 20MB or smaller.' })
+      return
+    }
     const asset = await store.putAsset(roomId, 'export.pdf', bytes, 'exports')
     await store.log(roomId, 'export', claims.sub)
     if (databaseUrl) await insertPostgresEvent(databaseUrl, roomId, 'export', claims.sub).catch(() => undefined)
