@@ -10,6 +10,7 @@ export interface AuthConfig {
   jwtSecret: string
   devToken: string | null
   bootstrap: string | null
+  publicMint: boolean
 }
 
 export function authConfigFromEnv(env: {
@@ -17,6 +18,7 @@ export function authConfigFromEnv(env: {
   TABLETX_JWT_SECRET?: string
   TABLETX_TOKEN?: string
   TABLETX_ALLOW_DEV_TOKEN?: string
+  TABLETX_PUBLIC_MINT?: string
 }): AuthConfig {
   const allowDev = env.TABLETX_ALLOW_DEV_TOKEN !== '0'
   const explicitSecret = env.JWT_SECRET || env.TABLETX_JWT_SECRET || ''
@@ -30,11 +32,14 @@ export function authConfigFromEnv(env: {
     jwtSecret: explicitSecret || (allowDev ? DEV_JWT_SECRET : ''),
     devToken: allowDev ? bootstrap : null,
     bootstrap,
+    publicMint: env.TABLETX_PUBLIC_MINT === '1',
   }
 }
 
 export function mintAllowed(config: AuthConfig, presented: string): boolean {
-  return Boolean(config.jwtSecret && config.bootstrap && presented === config.bootstrap)
+  if (!config.jwtSecret) return false
+  if (config.publicMint) return true
+  return Boolean(config.bootstrap && presented === config.bootstrap)
 }
 
 export async function resolveClaims(

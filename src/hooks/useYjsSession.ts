@@ -68,6 +68,7 @@ export interface YjsSession {
   setLocalAwareness: (patch: Partial<UserAwarenessState>) => void
   disconnect: () => void
   connect: () => void
+  credential: string
 }
 
 interface SharedSession {

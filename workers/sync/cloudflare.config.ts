@@ -7,12 +7,17 @@ export default defineConfig({
     compatibilityDate: '2026-12-18',
     compatibilityFlags: ['nodejs_compat'],
     entrypoint,
+    assets: {
+      notFoundHandling: 'single-page-application',
+      runWorkerFirst: true,
+    },
     exports: {
       Room: exports.durableObject({ storage: 'sqlite' }),
     },
     env: {
       ROOM: bindings.durableObject({ worker: 'tabletx-sync', exportName: 'Room' }),
       SNAPSHOTS: bindings.r2({ name: 'tabletx-sync' }),
+      ASSETS: bindings.assets(),
     },
   },
 })

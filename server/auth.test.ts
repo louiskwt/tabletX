@@ -50,4 +50,26 @@ describe('room mint', () => {
     expect(mintAllowed(config, 'room-bootstrap-secret')).toBe(true)
     expect(mintAllowed(config, 'dev')).toBe(false)
   })
+
+  it('mints a room token without the bootstrap when public mint is on', () => {
+    const config = authConfigFromEnv({
+      TABLETX_ALLOW_DEV_TOKEN: '0',
+      TABLETX_PUBLIC_MINT: '1',
+      JWT_SECRET: 'production-secret',
+    })
+    expect(config.publicMint).toBe(true)
+    expect(mintAllowed(config, '')).toBe(true)
+    expect(mintAllowed(config, 'dev')).toBe(true)
+    expect(config.devToken).toBeNull()
+  })
+
+  it('refuses public mint when the signing secret is missing', () => {
+    const config = authConfigFromEnv({
+      TABLETX_ALLOW_DEV_TOKEN: '0',
+      TABLETX_PUBLIC_MINT: '1',
+    })
+    expect(config.jwtSecret).toBe('')
+    expect(mintAllowed(config, '')).toBe(false)
+    expect(mintAllowed(config, 'dev')).toBe(false)
+  })
 })

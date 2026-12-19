@@ -10,10 +10,12 @@ import { isRoomName, roomName } from '../../server/room.ts'
 interface Env {
   ROOM: DurableObjectNamespace
   SNAPSHOTS: R2Bucket
+  ASSETS?: { fetch(request: Request): Promise<Response> }
   JWT_SECRET?: string
   TABLETX_JWT_SECRET?: string
   TABLETX_TOKEN?: string
   TABLETX_ALLOW_DEV_TOKEN?: string
+  TABLETX_PUBLIC_MINT?: string
   TABLETX_ORIGIN?: string
   HYPERDRIVE?: { connectionString: string }
 }
@@ -331,8 +333,8 @@ export default {
     if (!originAllowed(request.headers.get('origin'), env.TABLETX_ORIGIN)) {
       return json(request, env, { error: 'Forbidden' }, 403)
     }
+    const url = new URL(request.url)
     if (request.headers.get('Upgrade') === 'websocket') {
-      const url = new URL(request.url)
       const roomId =
         url.pathname === '/v1/ws'
           ? (url.searchParams.get('roomId') ?? '')
@@ -346,6 +348,8 @@ export default {
         : env.ROOM.get(env.ROOM.idFromName(roomId))
       return stub.fetch(request)
     }
+    if (url.pathname.startsWith('/v1/')) return handleApi(request, env)
+    if (env.ASSETS) return env.ASSETS.fetch(request)
     return handleApi(request, env)
   },
 }
